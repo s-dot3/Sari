@@ -1,27 +1,44 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ClipboardPaste, Sparkles, Loader2, FileVideo } from "lucide-react";
+import { ClipboardPaste, Sparkles, Loader2, FileVideo, Download } from "lucide-react";
+import type { DownloadQuality } from "@/lib/download";
 
 interface UrlInputProps {
   onSubmit: (url: string) => void;
+  onDownload?: (url: string, quality: DownloadQuality) => void;
+  initialUrl?: string;
+  quality?: DownloadQuality;
+  onUrlChange?: (url: string) => void;
+  onQualityChange?: (quality: DownloadQuality) => void;
   onFile?: (file: File) => void;
   isLoading: boolean;
 }
 
 const ACCEPT = "video/*,audio/*,.mp4,.mov,.m4v,.m4a,.mp3,.wav,.webm,.ogg,.aac,.flac";
 
-export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
-  const [url, setUrl] = useState("");
+export function UrlInput({
+  onSubmit,
+  onDownload,
+  onFile,
+  isLoading,
+  initialUrl = "",
+  quality = "best",
+  onUrlChange,
+  onQualityChange,
+}: UrlInputProps) {
+  const [url, setUrl] = useState(initialUrl);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const autoPastedRef = useRef(false);
 
   const pickFile = (file: File | undefined | null) => {
     if (!file || !onFile) return;
-    if (!/^(video|audio)\//.test(file.type) && !/\.(mp4|mov|m4v|m4a|mp3|wav|webm|ogg|aac|flac)$/i.test(file.name)) {
+    if (
+      !/^(video|audio)\//.test(file.type) &&
+      !/\.(mp4|mov|m4v|m4a|mp3|wav|webm|ogg|aac|flac)$/i.test(file.name)
+    ) {
       setError("Drop a video or audio file (mp4, mov, m4a, mp3, wav, webm…)");
       return;
     }
@@ -30,43 +47,31 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
   };
 
   const validateUrl = (input: string): boolean => {
-    const instagramPattern = /^https?:\/\/(www\.)?instagram\.com\/(reel|p|reels|stories)\/[A-Za-z0-9_-]+/i;
-    const youtubePattern = /^https?:\/\/(www\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[A-Za-z0-9_-]+/i;
-    const twitterPattern = /^https?:\/\/(www\.)?(twitter\.com|x\.com)\/\w+\/status\/\d+/i;
-    const facebookPattern = /^https?:\/\/((www\.|web\.|m\.)?facebook\.com\/(reel\/\d+|watch\/?\?v=\d+|share\/(r|v)\/[A-Za-z0-9_-]+|[^/]+\/videos\/\d+)|fb\.watch\/[A-Za-z0-9_-]+)/i;
-    return instagramPattern.test(input) || youtubePattern.test(input) || twitterPattern.test(input) || facebookPattern.test(input);
+    try {
+      return /^https?:$/.test(new URL(input).protocol);
+    } catch {
+      return false;
+    }
   };
 
-  const pasteFromClipboard = async (auto = false) => {
+  const pasteFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
       if (!text) return;
 
       setUrl(text);
+      onUrlChange?.(text);
       if (error) setError("");
 
-      if (validateUrl(text)) {
-        onSubmit(text);
-      } else if (!auto) {
-        setError("Use a valid Instagram, YouTube, X, or Facebook link");
-      }
+      if (!validateUrl(text)) setError("Paste a public video link starting with https:// or http://");
     } catch {
-      if (!auto) {
-        setError("Could not access clipboard. Try pressing Ctrl+V instead.");
-      }
+      setError("Could not access clipboard. Try pasting directly into the field.");
     }
   };
 
   const handlePasteClick = () => {
     inputRef.current?.focus();
     pasteFromClipboard();
-  };
-
-  const handleFocus = () => {
-    if (!url && !autoPastedRef.current) {
-      autoPastedRef.current = true;
-      pasteFromClipboard(true);
-    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -78,7 +83,7 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
     }
 
     if (!validateUrl(url)) {
-      setError("Use a valid Instagram, YouTube, X, or Facebook link");
+      setError("Paste a public video link starting with https:// or http://");
       return;
     }
 
@@ -125,13 +130,13 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
             <Input
               ref={inputRef}
               type="url"
-              placeholder="Paste Instagram, YouTube, X, or Facebook URL here"
+              placeholder="Paste a YouTube or public video link"
               value={url}
               onChange={(e) => {
                 setUrl(e.target.value);
+                onUrlChange?.(e.target.value);
                 if (error) setError("");
               }}
-              onFocus={handleFocus}
               className="h-14 rounded-2xl border-white/10 bg-secondary/80 pl-14 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary"
               disabled={isLoading}
             />
@@ -139,7 +144,7 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
 
           <Button
             type="submit"
-            variant="gradient"
+            variant="secondary"
             size="lg"
             disabled={isLoading}
             className="h-14 rounded-2xl px-6 text-base sm:w-auto w-full"
@@ -152,18 +157,54 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
             ) : (
               <>
                 <Sparkles />
-                Unpack Reel
+                Transcribe
               </>
             )}
           </Button>
         </div>
 
+        {onDownload && (
+          <div className="relative z-10 mt-3 flex flex-col gap-3 rounded-2xl border border-white/10 bg-background/60 p-3 sm:flex-row sm:items-center">
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Quality
+              <select
+                aria-label="Download quality"
+                value={quality}
+                onChange={(e) => onQualityChange?.(e.target.value as DownloadQuality)}
+                className="rounded-lg border border-white/10 bg-secondary px-2 py-2 text-foreground"
+              >
+                <option value="best">Best</option>
+                <option value="1080">Up to 1080p</option>
+                <option value="720">Up to 720p</option>
+                <option value="480">Up to 480p</option>
+              </select>
+            </label>
+            <Button
+              type="button"
+              variant="gradient"
+              disabled={isLoading}
+              className="h-12 flex-1 rounded-xl text-base"
+              onClick={() => {
+                if (!url.trim() || !validateUrl(url)) {
+                  setError("Paste a public video link starting with https:// or http://");
+                  return;
+                }
+                setError("");
+                onDownload(url.trim(), quality);
+              }}
+            >
+              <Download className="h-4 w-4" />
+              Download video
+            </Button>
+          </div>
+        )}
+
         <div className="relative z-10 mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-2 text-sm text-muted-foreground">
-          <span>Transcript + video + subtitles</span>
+          <span>Transcribe or download</span>
           <span className="hidden sm:inline">•</span>
           <span>Instagram, YouTube, X, Facebook</span>
           <span className="hidden sm:inline">•</span>
-          <span>Free &amp; unlimited · runs on your device</span>
+          <span>Direct links, embedded players and more</span>
         </div>
 
         {onFile && (
@@ -198,4 +239,3 @@ export function UrlInput({ onSubmit, onFile, isLoading }: UrlInputProps) {
     </form>
   );
 }
-

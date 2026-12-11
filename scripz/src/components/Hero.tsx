@@ -6,17 +6,15 @@ export function Hero() {
     <header className="mx-auto mb-8 w-full max-w-3xl text-center sm:mb-10">
       <div className="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-xs font-medium tracking-wide text-primary">
         <Sparkles className="h-3.5 w-3.5" />
-        Transcribe · Watch · Download · Export
+        Download · Transcribe · Export
       </div>
 
       <h1 className="text-balance text-4xl font-semibold leading-[1.05] tracking-tight text-foreground sm:text-6xl">
-        Every video,{" "}
-        <span className="gradient-text">turned into text</span>
+        Save the video. <span className="gradient-text">Get the text.</span>
       </h1>
 
       <p className="mx-auto mt-5 max-w-xl text-balance text-base leading-relaxed text-muted-foreground sm:text-lg">
-        Drop a link. Scripz pulls the video, transcribes it right in your browser — free, unlimited,
-        no account — and hands you clean text, timestamps, subtitles and the original file.
+        Paste a link to download a video on your Mac, or turn it into a transcript and subtitles in your browser.
       </p>
 
       <div className="mt-7 flex flex-wrap items-center justify-center gap-2">

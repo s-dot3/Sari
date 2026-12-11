@@ -5,6 +5,9 @@ import { ExportBar } from "@/components/ExportBar";
 import { PlatformBadge } from "@/components/PlatformLogos";
 import { ArrowLeft, Download, RefreshCw, AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { DownloadJobPanel } from "@/components/DownloadJob";
+import type { DownloadJob } from "@/lib/download";
+import { isLocalScripzHost, type DownloadQuality } from "@/lib/download";
 import { buildSrt, parseCues } from "@/lib/exports";
 import type { SourceType } from "@/types/history";
 
@@ -19,6 +22,12 @@ interface ResultsWorkspaceProps {
   retryDetail?: string;
   onRetryTranscript?: () => void;
   onReset: () => void;
+  originalUrl?: string;
+  onDownload?: (url: string, quality: DownloadQuality) => void;
+  downloadJob?: DownloadJob | null;
+  downloadError?: string | null;
+  onCancelDownload?: () => void;
+  onRetryDownload?: () => void;
 }
 
 type Tab = "clean" | "timestamped" | "srt";
@@ -34,6 +43,12 @@ export function ResultsWorkspace({
   retryDetail,
   onRetryTranscript,
   onReset,
+  originalUrl,
+  onDownload,
+  downloadJob,
+  downloadError,
+  onCancelDownload,
+  onRetryDownload,
 }: ResultsWorkspaceProps) {
   const [tab, setTab] = useState<Tab>("clean");
 
@@ -52,26 +67,34 @@ export function ResultsWorkspace({
       toast.error("No video available to download");
       return;
     }
-    const isYouTube = /(?:youtube\.com|youtu\.be)/.test(videoUrl);
-    if (isYouTube) {
-      window.open(`https://9xbuddy.com/process?url=${encodeURIComponent(videoUrl)}`, "_blank");
-      toast.info("Opening 9xbuddy — pick your quality and download");
+    if (
+      onDownload &&
+      originalUrl &&
+      sourceType !== "file" &&
+      (isLocalScripzHost() || sourceType === "youtube" || videoUrl === originalUrl)
+    ) {
+      onDownload(originalUrl, "best");
       return;
     }
     try {
       const response = await fetch(videoUrl, { referrerPolicy: "no-referrer" });
+      if (!response.ok) throw new Error("Media unavailable");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "scripz-video.mp4";
+      a.download = sourceType === "file" && originalUrl ? originalUrl : "scripz-video.mp4";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       toast.success("Video downloaded");
     } catch {
-      window.open(videoUrl, "_blank");
+      if (originalUrl && onDownload && sourceType !== "file") {
+        onDownload(originalUrl, "best");
+        return;
+      }
+      window.open(videoUrl, "_blank", "noopener,noreferrer");
       toast.info("Opened the video in a new tab — long-press or right-click to save");
     }
   };
@@ -79,7 +102,11 @@ export function ResultsWorkspace({
   return (
     <div className="w-full animate-fade-in">
       <div className="mb-5 flex items-center justify-between gap-3">
-        <Button variant="ghost" onClick={onReset} className="gap-2 rounded-xl text-muted-foreground hover:text-foreground">
+        <Button
+          variant="ghost"
+          onClick={onReset}
+          className="gap-2 rounded-xl text-muted-foreground hover:text-foreground"
+        >
           <ArrowLeft className="h-4 w-4" />
           New link
         </Button>
@@ -123,6 +150,14 @@ export function ResultsWorkspace({
               <Download className="h-4 w-4" />
               Download video
             </Button>
+            {isLocalScripzHost() && (downloadJob || downloadError) && onCancelDownload && onRetryDownload && (
+              <DownloadJobPanel
+                job={downloadJob || null}
+                error={downloadError}
+                onCancel={onCancelDownload}
+                onRetry={onRetryDownload}
+              />
+            )}
           </div>
         </aside>
 
@@ -158,7 +193,11 @@ export function ResultsWorkspace({
                   <span>{transcriptError}</span>
                 </div>
                 {onRetryTranscript && (
-                  <Button onClick={onRetryTranscript} disabled={isRetrying} className="h-10 shrink-0 gap-2 rounded-xl">
+                  <Button
+                    onClick={onRetryTranscript}
+                    disabled={isRetrying}
+                    className="h-10 shrink-0 gap-2 rounded-xl"
+                  >
                     {isRetrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
                     Retry transcript
                   </Button>
@@ -176,7 +215,10 @@ export function ResultsWorkspace({
               {tab === "timestamped" && (
                 <div className="space-y-2">
                   {cues.map((cue, i) => (
-                    <div key={i} className="flex gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04]">
+                    <div
+                      key={i}
+                      className="flex gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04]"
+                    >
                       <span className="shrink-0 font-mono text-sm text-primary">{cue.time}</span>
                       <span className="text-[15px] leading-6 text-foreground/85">{cue.text}</span>
                     </div>

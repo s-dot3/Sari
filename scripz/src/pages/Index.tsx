@@ -27,6 +27,15 @@ import { fetchYouTubeFromMirrors } from "@/lib/youtubeMirrors";
 import { whisperEngine } from "@/lib/whisper/engine";
 import { getSettings, MODELS } from "@/lib/settings";
 import { prefersReducedData } from "@/lib/device";
+import { DownloadJobPanel, useDownloadJob } from "@/components/DownloadJob";
+import {
+  acceptMacDownload,
+  openMacDownload,
+  SETUP_URL,
+  isLocalScripzHost,
+  parseDownloadHash,
+  type DownloadQuality,
+} from "@/lib/download";
 
 type Stage = "idle" | "fetching" | "transcribing" | "complete";
 
@@ -38,8 +47,7 @@ interface Media {
 }
 
 const YOUTUBE_DEAD_END =
-  "YouTube blocked every route for this video: no captions anywhere and it refused the download. " +
-  "Save the video to your device and drop the file into Scripz — that always works.";
+  "No captions or audio were available for transcription. Choose Download video and drop the saved file into Scripz to transcribe it locally.";
 
 export default function Index() {
   const [stage, setStage] = useState<Stage>("idle");
@@ -52,6 +60,10 @@ export default function Index() {
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [isRetrying, setIsRetrying] = useState(false);
   const [progress, setProgress] = useState<TranscribeProgress | null>(null);
+  const [hashParams] = useState(() => parseDownloadHash(window.location.hash));
+  const [homeUrl, setHomeUrl] = useState(hashParams.url);
+  const [homeQuality, setHomeQuality] = useState<DownloadQuality>(hashParams.quality);
+  const download = useDownloadJob();
 
   const mediaRef = useRef<Media | null>(null);
   const fileRef = useRef<File | null>(null);
@@ -61,10 +73,23 @@ export default function Index() {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  // Start the one-time model download as soon as the page is idle so the first transcript is quick.
+  useEffect(() => acceptMacDownload(hashParams, download.start), [hashParams, download.start]);
+  const handleDownload = useCallback(
+    (url: string, quality: DownloadQuality) => {
+      if (sourceType === "file") {
+        toast.error("Local files are transcribed on this device and cannot be sent to the download service.");
+        return;
+      }
+      if (isLocalScripzHost()) void download.start(url, quality);
+      else openMacDownload(url, quality, (message) => toast.error(message));
+    },
+    [download.start, sourceType],
+  );
+
+  // Standalone downloads should not also download a transcription model.
   useEffect(() => {
     const settings = getSettings();
-    if (settings.engine !== "device" || prefersReducedData()) return;
+    if (isLocalScripzHost() || settings.engine !== "device" || prefersReducedData()) return;
     const timer = setTimeout(() => void whisperEngine.preload(MODELS[settings.model].id), 1500);
     return () => clearTimeout(timer);
   }, []);
@@ -116,6 +141,7 @@ export default function Index() {
 
   const runPipeline = useCallback(
     async (url: string) => {
+      download.clear();
       const source = detectSourceType(url);
       if (!source) {
         toast.error("Paste a valid Instagram, YouTube, X, or Facebook link");
@@ -131,7 +157,11 @@ export default function Index() {
       };
       const status = (detail: string) => onProgress({ phase: "download", fraction: null, detail });
 
-      const finish = (m: Media, result: { transcript: string; timestampedTranscript?: string }, message: string) => {
+      const finish = (
+        m: Media,
+        result: { transcript: string; timestampedTranscript?: string },
+        message: string,
+      ) => {
         setTranscript(result.transcript);
         setTimestampedTranscript(result.timestampedTranscript || "");
         setStage("complete");
@@ -185,7 +215,10 @@ export default function Index() {
           // 3. Mirror audio → transcribed here on the device.
           if (mirror?.audioUrl) {
             try {
-              const r = await transcribeMedia(watchUrl, mirror.audioUrl, { onProgress, signal: controller.signal });
+              const r = await transcribeMedia(watchUrl, mirror.audioUrl, {
+                onProgress,
+                signal: controller.signal,
+              });
               if (!stillCurrent()) return;
               mediaRef.current = { ...m, transcriptionVideoUrl: mirror.audioUrl };
               finish(m, r, readyMessage(r));
@@ -243,14 +276,19 @@ export default function Index() {
         setStage("transcribing");
 
         try {
-          const r = await transcribeMedia(m.videoUrl, m.transcriptionVideoUrl, { onProgress, signal: controller.signal });
+          const r = await transcribeMedia(m.videoUrl, m.transcriptionVideoUrl, {
+            onProgress,
+            signal: controller.signal,
+          });
           if (!stillCurrent()) return;
           finish(m, r, readyMessage(r));
         } catch (e) {
           if (!stillCurrent()) return;
           // Extraction worked — keep the video, surface a retry for the transcript only
           setStage("complete");
-          setTranscriptError(e instanceof Error ? e.message : "Transcription failed. Your video is still available below.");
+          setTranscriptError(
+            e instanceof Error ? e.message : "Transcription failed. Your video is still available below.",
+          );
           toast.error("Transcription failed — the video is still ready to watch and download");
         }
       } catch (error) {
@@ -258,18 +296,21 @@ export default function Index() {
         console.error("Pipeline error:", error);
         setStage("idle");
         setFatalError(
-          error instanceof Error ? `We couldn't fetch the video (${error.message}).` : "We couldn't fetch the video from this link.",
+          error instanceof Error
+            ? `We couldn't fetch the video (${error.message}).`
+            : "We couldn't fetch the video from this link.",
         );
       } finally {
         if (stillCurrent()) setProgress(null);
       }
     },
-    [persist],
+    [download, persist],
   );
 
   /** A video/audio file from the visitor's device: always transcribed locally, no captions needed. */
   const runFile = useCallback(
     async (file: File) => {
+      download.clear();
       const { controller, stillCurrent } = startRun();
       resetWorkspace(file.name, "file");
       fileRef.current = file;
@@ -290,7 +331,13 @@ export default function Index() {
         setTimestampedTranscript(r.timestampedTranscript);
         setStage("complete");
         // Object URLs do not survive a reload, so the library keeps the text only.
-        persist({ url: file.name, source: "file", transcript: r.transcript, timestamped: r.timestampedTranscript, shortcode: m.shortcode });
+        persist({
+          url: file.name,
+          source: "file",
+          transcript: r.transcript,
+          timestamped: r.timestampedTranscript,
+          shortcode: m.shortcode,
+        });
         toast.success("Transcript ready — done on your device");
       } catch (e) {
         if (!stillCurrent()) return;
@@ -343,6 +390,7 @@ export default function Index() {
   }, [currentUrl, persist, sourceType]);
 
   const handleSelectFromHistory = (item: HistoryItem) => {
+    download.clear();
     abortRef.current?.abort();
     const m: Media = {
       videoUrl: item.videoUrl || "",
@@ -378,6 +426,7 @@ export default function Index() {
     setTranscriptError(null);
     setProgress(null);
     setIsRetrying(false);
+    download.clear();
   };
 
   const isLoading = stage === "fetching" || stage === "transcribing";
@@ -403,7 +452,39 @@ export default function Index() {
         {stage === "idle" && (
           <>
             <Hero />
-            <UrlInput onSubmit={runPipeline} onFile={runFile} isLoading={isLoading} />
+            <UrlInput
+              onSubmit={runPipeline}
+              onDownload={handleDownload}
+              initialUrl={homeUrl}
+              quality={homeQuality}
+              onUrlChange={setHomeUrl}
+              onQualityChange={setHomeQuality}
+              onFile={runFile}
+              isLoading={isLoading}
+            />
+            {isLocalScripzHost() && (download.job || download.error) && (
+              <div className="mx-auto mt-5 max-w-4xl">
+                <DownloadJobPanel
+                  job={download.job}
+                  error={download.error}
+                  onCancel={download.cancel}
+                  onRetry={download.retry}
+                />
+              </div>
+            )}
+            {!isLocalScripzHost() && (
+              <p className="mx-auto mt-3 max-w-2xl text-center text-xs text-muted-foreground">
+                Video downloads open in Scripz for Mac.{" "}
+                <a
+                  className="text-primary underline-offset-4 hover:underline"
+                  href={SETUP_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Set up your Mac
+                </a>
+              </p>
+            )}
 
             {fatalError && (
               <div className="mx-auto mt-6 flex max-w-2xl flex-col items-center gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 p-5 text-center sm:flex-row sm:text-left">
@@ -445,14 +526,20 @@ export default function Index() {
             retryDetail={isRetrying ? progress?.detail : undefined}
             onRetryTranscript={handleRetryTranscript}
             onReset={handleReset}
+            originalUrl={currentUrl}
+            onDownload={handleDownload}
+            downloadJob={download.job}
+            downloadError={download.error}
+            onCancelDownload={download.cancel}
+            onRetryDownload={download.retry}
           />
         )}
       </main>
 
       <footer className="relative z-10 border-t border-white/10 py-6">
         <div className="mx-auto max-w-6xl px-4 text-center text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">Scripz</span> — transcribe, download and subtitle any video.
-          Transcription runs on your device: free, unlimited, private.
+          <span className="font-medium text-foreground">Scripz</span> · Download public videos you have permission
+          to save. Private and DRM-protected streams are unsupported.
         </div>
       </footer>
     </div>

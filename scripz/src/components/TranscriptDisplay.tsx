@@ -27,6 +27,7 @@ import {
   FileType
 } from "lucide-react";
 import { toast } from "sonner";
+import { downloadServiceUrl } from "@/lib/download";
 
 interface TranscriptDisplayProps {
   transcript: string;
@@ -222,9 +223,8 @@ export function TranscriptDisplay({ transcript, timestampedTranscript, videoUrl,
       const isYouTube = /(?:youtube\.com|youtu\.be)/.test(videoUrl);
 
       if (isYouTube) {
-        // Use 9xbuddy — supports YouTube up to 4K and works in 2026
-        window.open(`https://9xbuddy.com/process?url=${encodeURIComponent(videoUrl)}`, '_blank');
-        toast.info("Opening 9xbuddy in a new tab — pick your quality and download");
+        window.open(downloadServiceUrl(videoUrl, "best"), "_blank", "noopener,noreferrer");
+        toast.info("Choose Download video in Scripz for Mac.");
       } else {
         const response = await fetch(videoUrl);
         const blob = await response.blob();
